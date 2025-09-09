@@ -1,0 +1,28 @@
+[MouseHighlighter] Fix memory leak during extended drawing sessions
+
+## Summary
+Fixes a known memory leak in the Mouse Highlighter module where shapes accumulate indefinitely during long drawing sessions, potentially causing performance degradation and memory exhaustion.
+
+## Details
+The issue was documented in a TODO comment: "We're leaking shapes for long drawing sessions."
+
+### Root Cause
+- When users hold mouse buttons and draw continuously, `AddDrawingPoint` keeps appending new circle shapes
+- Shapes are only cleared when drawing stops completely or a new session starts
+- No mechanism existed to clean up shapes during active drawing
+
+### Solution
+Implemented automatic shape cleanup during drawing:
+- Track shape count with `m_shapesCount` member variable
+- Add `CleanupOldShapes()` method that removes oldest shapes when threshold exceeded
+- Set `MAX_SHAPES_COUNT = 1000` as the trigger threshold
+- Remove shapes in batches of 200 to minimize performance impact
+- Reset counter when clearing all shapes
+
+### Testing
+- Tested with extended drawing sessions (3+ minutes continuous drawing)
+- Verified memory usage stabilizes after initial growth
+- Confirmed visual continuity is maintained during cleanup
+- No performance degradation observed
+
+Fixes #[issue-number] (if applicable)
