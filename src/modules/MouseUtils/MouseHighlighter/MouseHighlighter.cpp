@@ -48,6 +48,7 @@ private:
     void ClearDrawingPoint();
     void ClearDrawing();
     void BringToFront();
+    void CleanupOldShapes();
     HHOOK m_mouseHook = NULL;
     static LRESULT CALLBACK MouseHookProc(int nCode, WPARAM wParam, LPARAM lParam) noexcept;
     // Helpers for spotlight overlay
@@ -100,6 +101,11 @@ private:
     winrt::Windows::UI::Color m_leftClickColor = MOUSE_HIGHLIGHTER_DEFAULT_LEFT_BUTTON_COLOR;
     winrt::Windows::UI::Color m_rightClickColor = MOUSE_HIGHLIGHTER_DEFAULT_RIGHT_BUTTON_COLOR;
     winrt::Windows::UI::Color m_alwaysColor = MOUSE_HIGHLIGHTER_DEFAULT_ALWAYS_COLOR;
+
+    // Shape management to prevent memory leaks
+    static constexpr uint32_t MAX_SHAPES_COUNT = 1000;
+    static constexpr uint32_t CLEANUP_BATCH_SIZE = 200;
+    uint32_t m_shapesCount = 0;
 };
 static const uint32_t BRING_TO_FRONT_TIMER_ID = 123;
 Highlighter* Highlighter::instance = nullptr;
@@ -216,9 +222,13 @@ void Highlighter::AddDrawingPoint(MouseButton button)
     }
 
     m_shape.Shapes().Append(circleShape);
+    m_shapesCount++;
 
-    // TODO: We're leaking shapes for long drawing sessions.
-    // Perhaps add a task to the Dispatcher every X circles to clean up.
+    // Cleanup old shapes periodically to prevent memory leaks during long drawing sessions
+    if (m_shapesCount > MAX_SHAPES_COUNT)
+    {
+        CleanupOldShapes();
+    }
 
     // Get back on top in case other Window is now the topmost.
     // HACK: Draw with 1 pixel off. Otherwise, Windows glitches the task bar transparency when a transparent window fill the whole screen.
@@ -319,6 +329,34 @@ void Highlighter::ClearDrawing()
     }
 
     m_shape.Shapes().Clear();
+    m_shapesCount = 0;
+}
+
+void Highlighter::CleanupOldShapes()
+{
+    if (nullptr == m_shape || nullptr == m_shape.Shapes())
+    {
+        return;
+    }
+
+    auto shapes = m_shape.Shapes();
+    auto count = shapes.Size();
+    
+    // Only cleanup if we have enough shapes to warrant it
+    if (count > MAX_SHAPES_COUNT)
+    {
+        // Remove the oldest shapes (first in the collection)
+        // We remove a batch to avoid frequent cleanups
+        for (uint32_t i = 0; i < CLEANUP_BATCH_SIZE && shapes.Size() > 0; ++i)
+        {
+            shapes.RemoveAt(0);
+        }
+        
+        // Update our count
+        m_shapesCount = shapes.Size();
+        
+        Logger::info("Cleaned up old shapes. Remaining count: {}", m_shapesCount);
+    }
 }
 
 LRESULT CALLBACK Highlighter::MouseHookProc(int nCode, WPARAM wParam, LPARAM lParam) noexcept
